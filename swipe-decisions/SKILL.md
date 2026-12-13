@@ -1,5 +1,6 @@
 ---
 name: swipe-decisions
+disable-model-invocation: true
 description: Turn decisions, approvals or open questions into Tinder-style swipe cards (one card at a time, swipe right to approve, left to ask for a change, buttons and arrow keys on desktop, Back to undo) inside ONE shared artifact called "Decision Decks" that groups every deck by project. Use when the user wants to review, approve or decide several things in a row, sign off on a plan or contract, or says "swipe", "approval cards" or "decision deck".
 ---
 
