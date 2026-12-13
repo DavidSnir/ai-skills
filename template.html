@@ -1,0 +1,593 @@
+<title>Decision Decks</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: a one-screen swipe deck. One card at a time, the next two peek from behind. Swipe right to approve, left to ask for a change; buttons and arrow keys do the same. Black, white and gray, with green for approve and red for what matters. */
+:root{
+  --bg:#ececec; --surface:#ffffff; --ink:#0d0d0d; --muted:#666666; --line:#dadada; --soft:#f3f3f3; --on-ink:#ffffff;
+  --good:#15803d; --good-soft:#e5f4ea; --on-good:#ffffff; --bad:#c62820; --bad-soft:#fcebea;
+  --shadow:0 10px 30px rgba(0,0,0,.12);
+  --mono:'JetBrains Mono',ui-monospace,Menlo,monospace; --sans:'Inter',system-ui,-apple-system,sans-serif;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#080808; --surface:#161616; --ink:#f4f4f4; --muted:#9b9b9b; --line:#2c2c2c; --soft:#1e1e1e; --on-ink:#0d0d0d;
+  --good:#3ddc84; --good-soft:#102a1a; --on-good:#04150b; --bad:#ff6a60; --bad-soft:#2e1513; --shadow:0 10px 30px rgba(0,0,0,.6); color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#080808; --surface:#161616; --ink:#f4f4f4; --muted:#9b9b9b; --line:#2c2c2c; --soft:#1e1e1e; --on-ink:#0d0d0d;
+  --good:#3ddc84; --good-soft:#102a1a; --on-good:#04150b; --bad:#ff6a60; --bad-soft:#2e1513; --shadow:0 10px 30px rgba(0,0,0,.6); color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font:15px/1.55 var(--sans);display:flex;flex-direction:column;overflow:hidden;
+  padding-inline:max(16px,env(safe-area-inset-left,0px)) max(16px,env(safe-area-inset-right,0px));padding-block:0}
+h1{font-size:26px;line-height:1.2;margin:0;text-wrap:balance;letter-spacing:-.02em}
+h2{font-size:20px;line-height:1.25;margin:0;text-wrap:balance;letter-spacing:-.01em}
+p{margin:0}
+code,.mono{font-family:var(--mono);font-size:.86em}
+code{background:var(--soft);border:1px solid var(--line);padding:0 5px;border-radius:4px;overflow-wrap:anywhere}
+.muted,.note{color:var(--muted)} .note{font-size:13px}
+b{font-weight:600}
+
+/* top bar */
+.top{max-width:520px;width:100%;margin:0 auto;padding-block:14px 8px;display:grid;gap:10px;flex:none}
+.top .row{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.brand{font:600 12px var(--mono);letter-spacing:.08em;text-transform:uppercase}
+#count{font:500 12px var(--mono);color:var(--muted);font-variant-numeric:tabular-nums}
+.meter{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.meter i{height:4px;border-radius:2px;background:var(--line);transition:background .2s}
+.meter i.a{background:var(--good)} .meter i.c{background:var(--ink)} .meter i.here{outline:2px solid var(--ink);outline-offset:2px;outline-style:solid}
+
+/* deck */
+.deck{position:relative;flex:1 1 auto;min-height:0;max-width:520px;width:100%;margin:0 auto}
+.card{position:absolute;inset:0 0 34px;background:var(--surface);border:1px solid var(--line);border-radius:22px;box-shadow:var(--shadow);
+  overflow:hidden;display:flex;flex-direction:column;transform-origin:50% 100%;touch-action:pan-y;user-select:none;-webkit-user-select:none;
+  transition:transform .42s cubic-bezier(.2,.8,.2,1),opacity .3s,visibility 0s}
+.card .scroller{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:22px 20px 40px;display:grid;gap:16px;align-content:start;user-select:text;-webkit-user-select:text}
+.card::after{content:"";position:absolute;left:0;right:0;bottom:0;height:34px;background:linear-gradient(to bottom,transparent,var(--surface));pointer-events:none;border-radius:0 0 22px 22px}
+.card[data-pos="0"]{transform:none;z-index:10}
+.card[data-pos="1"]{transform:translateY(15px) scale(.95);z-index:9}
+.card[data-pos="2"]{transform:translateY(29px) scale(.9);z-index:8}
+.card[data-pos="far"]{transform:translateY(29px) scale(.9);opacity:0;z-index:7}
+.card[data-pos="1"] .scroller,.card[data-pos="2"] .scroller{overflow:hidden}
+.card[data-pos="gone"]{visibility:hidden;opacity:0;transition:transform .42s cubic-bezier(.2,.8,.2,1),opacity .3s,visibility 0s .42s}
+.card[data-pos="gone"][data-dir="l"]{transform:translateX(-135%) rotate(-16deg)}
+.card[data-pos="gone"][data-dir="r"]{transform:translateX(135%) rotate(16deg)}
+.card.dragging{transition:none;cursor:grabbing;user-select:none}
+.card.shake{animation:shake .4s}
+@keyframes shake{20%{transform:translateX(-10px)}40%{transform:translateX(9px)}60%{transform:translateX(-6px)}80%{transform:translateX(4px)}}
+.stamp{position:absolute;top:18px;z-index:3;font:700 15px var(--mono);letter-spacing:.1em;text-transform:uppercase;padding:5px 12px;border:3px solid;border-radius:8px;opacity:0;pointer-events:none;background:var(--surface)}
+.stamp.ok{left:18px;color:var(--good);border-color:var(--good);transform:rotate(-10deg)}
+.stamp.no{right:18px;color:var(--ink);border-color:var(--ink);transform:rotate(10deg)}
+
+/* card content */
+.head{display:grid;gap:8px}
+.meta{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.sec{font:600 11px var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}
+.why{color:var(--muted)}
+.pill{display:inline-block;font-size:12px;font-weight:600;padding:2px 10px;border-radius:99px;border:1px solid var(--line);background:var(--soft);color:var(--ink);width:fit-content}
+.pill.good{background:var(--good-soft);color:var(--good);border-color:transparent} .pill.bad{background:var(--bad-soft);color:var(--bad);border-color:transparent}
+.badge{font:600 11px var(--mono);letter-spacing:.06em;text-transform:uppercase;padding:2px 8px;border-radius:6px;border:1px solid var(--line);color:var(--muted)}
+.badge[hidden]{display:none}
+.badge.ok{color:var(--good);border-color:var(--good)} .badge.no{color:var(--ink);border-color:var(--ink)}
+.box{border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-width:0;background:var(--soft)}
+.box h3{font:600 11px var(--mono);margin:0 0 8px;letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}
+.box.important{background:var(--bad-soft);border-color:var(--bad)} .box.important h3{color:var(--bad)}
+.box.keep{background:var(--surface);border-color:var(--ink)}
+.box ul,.box ol,.steps{margin:0;padding-left:20px} .box li,.steps li{margin:4px 0}
+.box.before{color:var(--muted)} s{opacity:.75}
+.pair{display:grid;gap:10px}
+.flow{display:grid;gap:0}
+.node{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--soft)}
+.node b{display:block;font-size:14px} .node span{font-size:13px;color:var(--muted)}
+.node.key{background:var(--surface);border-color:var(--ink);border-width:2px}
+.arrow{justify-self:center;font:600 12px var(--mono);color:var(--muted);padding:3px 0}
+.paths{display:grid;gap:10px}
+.path{display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:start;border:1px solid var(--line);border-radius:12px;padding:12px}
+.path .n{width:26px;height:26px;border-radius:50%;background:var(--ink);color:var(--on-ink);display:grid;place-items:center;font:600 12px var(--mono)}
+.path>div:last-child{min-width:0}
+.tag{font-size:13px;font-weight:600;display:block;margin-top:2px}
+.tag.bad{color:var(--bad)} .tag.good{color:var(--good)}
+.rows{display:grid;gap:8px}
+.rows div{border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:grid;gap:3px;min-width:0}
+.rows span{font-size:13px;color:var(--muted)}
+.choices{display:grid;gap:8px}
+.choice{display:flex;gap:10px;align-items:flex-start;border:1.5px solid var(--line);border-radius:12px;padding:12px;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.choice:has(input:checked){border-color:var(--ink);background:var(--soft)}
+.choice input{margin-top:5px;accent-color:var(--ink);width:16px;height:16px;flex:none}
+.choice>span{min-width:0}
+.need{font-size:13px;color:var(--muted)}
+.need.warn{color:var(--bad);font-weight:600}
+
+/* intro and summary */
+.legend{display:grid;gap:8px}
+.legend div{display:flex;gap:12px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.legend kbd{font:600 12px var(--mono);border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;padding:1px 7px;background:var(--soft)}
+.legend .dot{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;flex:none;font-weight:700}
+.dot.ok{background:var(--good);color:var(--on-good)} .dot.no{background:var(--ink);color:var(--on-ink)} .dot.bk{border:1.5px solid var(--ink)}
+.cta{font:600 15px var(--sans);padding:13px 18px;border-radius:12px;border:0;background:var(--ink);color:var(--on-ink);cursor:pointer;width:100%}
+.cta:disabled{opacity:.35;cursor:not-allowed}
+.list{display:grid;gap:8px}
+.item{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:start;text-align:left;width:100%;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--surface);color:var(--ink);font:inherit;cursor:pointer}
+.item:hover{border-color:var(--ink)}
+.item .num{font:600 12px var(--mono);color:var(--muted);padding-top:3px}
+.item .t{font-weight:600;font-size:14px;min-width:0}
+.item .n2{display:block;font-weight:400;font-size:13px;color:var(--muted);margin-top:2px;overflow-wrap:anywhere}
+.item .st{font:600 11px var(--mono);letter-spacing:.05em;text-transform:uppercase;padding-top:3px}
+.st.ok{color:var(--good)} .st.no{color:var(--ink)} .st.none{color:var(--bad)}
+
+/* bottom controls */
+.bar{flex:none;max-width:520px;width:100%;margin:0 auto;padding-block:6px max(14px,env(safe-area-inset-bottom,0px));display:grid;gap:8px;justify-items:center}
+.btns{display:grid;grid-template-columns:auto 1fr 1fr;gap:10px;width:100%;align-items:stretch}
+button.act{font:600 15px var(--sans);height:54px;border-radius:99px;border:1.5px solid var(--ink);background:var(--surface);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:0 20px;transition:transform .12s,opacity .2s}
+button.act:active{transform:scale(.96)}
+button.act:disabled{opacity:.3;cursor:not-allowed}
+button.back{width:54px;padding:0;border-color:var(--line);color:var(--muted)}
+button.yes{background:var(--good);border-color:var(--good);color:var(--on-good)}
+button.act svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+body[data-mode="intro"] .btns .no,body[data-mode="intro"] .btns .yes,body[data-mode="sum"] .btns .no,body[data-mode="sum"] .btns .yes{display:none}
+body[data-mode="intro"] .btns,body[data-mode="sum"] .btns{grid-template-columns:54px}
+.hint{font-size:12px;color:var(--muted);min-height:18px;text-align:center}
+.keys{display:none}
+@media (hover:hover) and (pointer:fine){.keys{display:inline}.touch{display:none}}
+.toast{position:fixed;left:50%;bottom:calc(110px + env(safe-area-inset-bottom,0px));transform:translate(-50%,8px);background:var(--ink);color:var(--on-ink);font-weight:600;font-size:13px;padding:8px 14px;border-radius:99px;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:30;max-width:90vw;text-align:center}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+
+/* change sheet */
+.scrim{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:40}
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:41;background:var(--surface);border-top:1px solid var(--line);border-radius:22px 22px 0 0;padding:20px max(16px,env(safe-area-inset-right,0px)) calc(18px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));box-shadow:var(--shadow)}
+.sheet .in{max-width:520px;margin:0 auto;display:grid;gap:12px}
+.sheet textarea{width:100%;min-height:96px;font:16px var(--sans);padding:10px 12px;border:1.5px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink);resize:vertical}
+.sheet .sb{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.sheet .ghost{background:var(--surface);color:var(--ink);border:1.5px solid var(--line)}
+.sheet .cta{padding:12px}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){.card,.card[data-pos="gone"]{transition-duration:.01s}.card.shake{animation:none}}
+@media (max-height:640px){.card .scroller{padding:16px 16px 36px}h2{font-size:18px}}
+
+/* home: decks grouped by project */
+.homebtn{font:600 12px var(--mono);letter-spacing:.04em;background:none;border:1px solid var(--line);color:var(--ink);border-radius:99px;padding:3px 10px;cursor:pointer}
+.top .left{display:flex;align-items:center;gap:10px;min-width:0}
+.home{flex:1 1 auto;min-height:0;overflow-y:auto;max-width:520px;width:100%;margin:0 auto;padding-block:6px max(24px,env(safe-area-inset-bottom,0px));display:grid;gap:22px;align-content:start}
+.home h1{padding-top:4px}
+.proj{display:grid;gap:8px}
+.proj>.sec{padding-inline:2px}
+.drow{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;text-align:left;width:100%;border:1px solid var(--line);border-radius:16px;padding:14px;background:var(--surface);color:var(--ink);font:inherit;cursor:pointer;box-shadow:var(--shadow)}
+.drow:hover{border-color:var(--ink)}
+.drow .t{font-weight:600;font-size:15px;min-width:0}
+.drow .s{display:block;font-weight:400;font-size:13px;color:var(--muted);margin-top:2px}
+.drow .p{font:600 12px var(--mono);font-variant-numeric:tabular-nums;text-align:right}
+.drow .p.done{color:var(--good)} .drow .p.open{color:var(--ink)}
+.drow .bar2{grid-column:1/-1;height:4px;border-radius:2px;background:var(--line);overflow:hidden}
+.drow .bar2 i{display:block;height:100%;background:var(--ink)} .drow .bar2 i.g{background:var(--good)}
+body[data-view="home"] .deck,body[data-view="home"] .bar,body[data-view="home"] .meter,body[data-view="home"] #count,body[data-view="home"] .homebtn{display:none}
+body[data-view="deck"] .home{display:none}
+</style>
+
+<div class="top">
+  <div class="row"><div class="left"><button class="homebtn" id="homeBtn">← Decks</button><span class="brand" id="brand"></span></div><span id="count"></span></div>
+  <div class="meter" id="meter" aria-hidden="true"></div>
+</div>
+<div class="home" id="home"></div>
+<main class="deck" id="deck"></main>
+<div class="bar">
+  <div class="btns">
+    <button class="act back" id="back" aria-label="Back to previous card" title="Back"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/></svg></button>
+    <button class="act no" id="no"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>Change</button>
+    <button class="act yes" id="yes"><svg viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></svg>Approve</button>
+  </div>
+  <div class="hint"><span class="keys">← change · → approve · ↑ back</span><span class="touch">Swipe the card, or use the buttons</span></div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<div class="scrim" id="scrim" hidden></div>
+<div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetT" hidden>
+  <div class="in">
+    <div><div class="sec" id="sheetS"></div><h2 id="sheetT" style="font-size:18px">What should change?</h2></div>
+    <textarea id="note" placeholder="Say what you want different. Optional." aria-label="What should change"></textarea>
+    <div class="sb"><button class="cta ghost" id="sheetSkip">Skip note</button><button class="cta" id="sheetSave">Save note</button></div>
+  </div>
+</div>
+
+<script>
+/* ===== DECKS: the only part to edit to add or change a decision deck =====
+   One page holds every deck. The home screen groups them by `project`.
+   Add a deck = add an object to DECKS. Keep old decks unless told to remove them.
+   Text fields accept `code` and **bold**. Every card is a yes/change decision.
+   Deck: {project, id (lowercase-hyphen slug, unique, never reused), brand, intro?, cards:[...], outro?}
+   Card: {title, label?, summary?, pills?:[{text,tone?}], why?, blocks?:[...], choices?:[{label,note?,value?}]}
+   Blocks: text | note | box | pair | flow | paths | rows   (see SKILL.md)
+   tone: "bad" (red, important) | "good" (green) | omitted (gray)  */
+var DECKS = [
+{
+  project: "Example project",
+  id: "example-launch",
+  brand: "Launch plan",
+  intro: {
+    kicker: "Before you start",
+    title: "What you are deciding",
+    text: "Three quick calls. Each card shows one thing, then asks for a yes or a change. Nothing is done until all are answered.",
+    pills: [{text:"Nothing is sent yet"},{text:"Pricing is the risky one", tone:"bad"}]
+  },
+  cards: [
+    { title:"Launch date", label:"Timing", why:"We can ship on the 14th with the small scope, or wait until the 28th for the full scope.",
+      blocks:[
+        {type:"pair", before:{title:"Now", list:["Small scope","Ship on the 14th"]}, after:{title:"Proposed", list:["Full scope","Ship on the 28th"]}},
+        {type:"box", variant:"important", title:"What this gives up", text:"Two weeks of **no release**. The partner demo falls before the new date."}
+      ],
+      choices:[{label:"Ship on the 28th",note:"Recommended: the demo uses the old build."},{label:"Ship on the 14th"}]},
+    { title:"Rollout steps", label:"Plan", why:"Three steps, in this order.",
+      blocks:[
+        {type:"flow", nodes:[{title:"Staging",text:"Run the checks"},{title:"Ten percent",text:"Watch errors for a day",key:true},{title:"Everyone",text:"Full release"}]},
+        {type:"paths", items:[{title:"If errors rise",text:"Stop at ten percent.",tag:"Roll back in one click",tone:"good"},{title:"If nobody notices",text:"Go to everyone after a day."}]}
+      ]},
+    { title:"Pricing change", label:"Money", pills:[{text:"Needs a decision today",tone:"bad"}], why:"Items and what each one costs.",
+      blocks:[
+        {type:"rows", items:[{title:"`PRO_PLAN`",sub:"Monthly",text:"Goes from 9 to 12."},{title:"`TEAM_PLAN`",sub:"Per seat",text:"Stays at 7."}]},
+        {type:"box", title:"Steps", ordered:true, list:["Announce by email","Change the price on the 1st","Review churn after 30 days"]}
+      ]}
+  ],
+  outro: {title:"Next steps if you approve", list:["Book the release","Send the price email"]}
+},
+{
+  project: "Example project",
+  id: "example-hiring",
+  brand: "Hiring plan",
+  intro: {title:"Hiring decisions", text:"Two calls on the next hire."},
+  cards: [
+    { title:"Open a design role", label:"Headcount", why:"One designer, starting next quarter.",
+      blocks:[{type:"box", variant:"important", title:"What this gives up", text:"The budget for **contractors** is cut by half."}]},
+    { title:"Interview steps", label:"Process", blocks:[{type:"box", title:"Steps", ordered:true, list:["Phone screen","Portfolio review","Team day"]}]}
+  ]
+},
+{
+  project: "Another project",
+  id: "example-vendor",
+  brand: "Vendor choice",
+  intro: {title:"Pick a vendor", text:"One call."},
+  cards: [
+    { title:"Which vendor?", label:"Choice", why:"Both meet the requirements.",
+      choices:[{label:"Vendor A",note:"Cheaper, slower support."},{label:"Vendor B",note:"Costs 20 percent more, answers in an hour."}]}
+  ]
+}
+];
+
+/* ===== engine: builds the cards from DECK, then runs the swipe logic ===== */
+function esc(t){return String(t==null?'':t).replace(/[&<>"]/g,function(m){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]})}
+function fmt(t){return esc(t).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/~~([^~]+)~~/g,'<s>$1</s>')}
+function pill(p){return '<span class="pill'+(p.tone?' '+p.tone:'')+'">'+fmt(p.text)+'</span>'}
+function list(a,ord){var tag=ord?'ol':'ul';return '<'+tag+(ord?' class="steps"':'')+'>'+(a||[]).map(function(x){return '<li>'+fmt(x)+'</li>'}).join('')+'</'+tag+'>'}
+function boxHtml(b,cls){
+  return '<div class="box '+(cls||'')+'">'+(b.title?'<h3>'+fmt(b.title)+'</h3>':'')+(b.text?'<div>'+fmt(b.text)+'</div>':'')+(b.list?list(b.list,b.ordered):'')+(b.note?'<p class="note" style="margin-top:6px">'+fmt(b.note)+'</p>':'')+'</div>';
+}
+var BLOCKS={
+  text:function(b){return '<p class="why">'+fmt(b.text)+'</p>'},
+  note:function(b){return '<p class="note">'+fmt(b.text)+'</p>'},
+  box:function(b){return boxHtml(b,b.variant==='important'?'important':b.variant==='keep'?'keep':'')},
+  pair:function(b){return '<div class="pair">'+boxHtml(b.before,'before')+boxHtml(b.after,'keep')+'</div>'},
+  flow:function(b){return '<div class="flow">'+b.nodes.map(function(n,i){
+    return (i?'<div class="arrow">'+String.fromCharCode(0x2460+i-1)+' ↓</div>':'')+'<div class="node'+(n.key?' key':'')+'"><b>'+fmt(n.title)+'</b><span>'+fmt(n.text)+'</span></div>'}).join('')+'</div>'},
+  paths:function(b){return '<div class="paths">'+b.items.map(function(p,i){
+    return '<div class="path"><div class="n">'+(i+1)+'</div><div><b>'+fmt(p.title)+'</b>'+(p.text?'<br>'+fmt(p.text):'')+(p.tag?' <span class="tag '+(p.tone||'')+'">'+fmt(p.tag)+'</span>':'')+'</div></div>'}).join('')+'</div>'},
+  rows:function(b){return '<div class="rows">'+b.items.map(function(r){
+    return '<div><b>'+fmt(r.title)+'</b>'+(r.sub?'<span>'+fmt(r.sub)+'</span>':'')+(r.text?fmt(r.text):'')+'</div>'}).join('')+'</div>'}
+};
+function build(){
+  var deck=document.getElementById('deck'), n=DECK.cards.length, h='';
+  document.getElementById('brand').textContent=DECK.brand||'Decisions';
+  var I=DECK.intro||{};
+  h+='<section class="card" data-kind="intro" aria-label="Start"><div class="scroller"><div class="head"><div class="sec">'+fmt(I.kicker||'Before you start')+'</div><h1>'+fmt(I.title||DECK.brand||'Decisions')+'</h1></div>'
+   +(I.text?'<p class="why">'+fmt(I.text)+'</p>':'')
+   +((I.pills&&I.pills.length)?'<div style="display:flex;gap:8px;flex-wrap:wrap">'+I.pills.map(pill).join('')+'</div>':'')
+   +'<div class="legend"><div><span class="dot ok">✓</span><span><b>Swipe right</b> to approve <span class="keys note">· <kbd>→</kbd></span></span></div>'
+   +'<div><span class="dot no">✎</span><span><b>Swipe left</b> to ask for a change <span class="keys note">· <kbd>←</kbd></span></span></div>'
+   +'<div><span class="dot bk">↶</span><span><b>Back</b> brings the last card back <span class="keys note">· <kbd>↑</kbd></span></span></div></div>'
+   +'<button class="cta" data-start>Start</button></div></section>';
+  DECK.cards.forEach(function(c,i){
+    var id=String(i+1);
+    h+='<section class="card" data-id="'+id+'" data-title="'+esc(c.summary||c.title)+'"><div class="stamp ok">Approve</div><div class="stamp no">Change</div><div class="scroller">'
+     +'<div class="head"><div class="meta"><span class="sec">'+id+' of '+n+(c.label?' · '+fmt(c.label):'')+'</span><span class="badge" hidden></span></div><h2>'+fmt(c.title)+'</h2>'
+     +(c.pills||[]).map(pill).join('')+'</div>'
+     +(c.why?'<p class="why">'+fmt(c.why)+'</p>':'')
+     +(c.blocks||[]).map(function(b){return (BLOCKS[b.type]||function(){return ''})(b)}).join('');
+    if(c.choices&&c.choices.length){
+      h+='<div class="choices">'+c.choices.map(function(o,j){
+        return '<label class="choice"><input type="radio" id="q'+id+'_'+j+'" name="q'+id+'" value="'+esc(o.value||o.label)+'"><span><b>'+fmt(o.label)+'</b>'+(o.note?'<br><span class="note">'+fmt(o.note)+'</span>':'')+'</span></label>'}).join('')+'</div><p class="need">Pick one to approve.</p>';
+    }
+    h+='</div></section>';
+  });
+  h+='<section class="card" data-kind="sum" aria-label="Review"><div class="scroller"><div class="head"><div class="sec">Review</div><h2 id="sumTitle">Your answers</h2></div><div class="list" id="list"></div>'
+   +'<button class="cta" id="copy" disabled style="background:var(--surface);color:var(--ink);border:1.5px solid var(--line)">Copy my answers</button><p class="note" id="msg" aria-live="polite">Tap a row to go back to that card.</p><p class="note" id="sync"></p><button class="cta" id="toHome" style="background:var(--surface);color:var(--ink);border:1.5px solid var(--line)">All decks</button>'
+   +(DECK.outro?boxHtml({title:DECK.outro.title,list:DECK.outro.list},'keep'):'')+'</div></section>';
+  deck.innerHTML=h;
+}
+var cards=[], items=[], deck=document.getElementById('deck'), DECK=null, KEY='', st={}, dirs={}, hist=[], cur=0, sheetId=null, SUM=0;
+function save(){st._u=Date.now();try{localStorage.setItem(KEY,JSON.stringify(st))}catch(e){}pushDb(DECK,st)}
+function loadState(id){try{var d=DECKS.filter(function(x){return x.id===id})[0]||{};return JSON.parse(localStorage.getItem('swipe-'+id)||(d.legacyKey&&localStorage.getItem(d.legacyKey))||'{}')}catch(e){return {}}}
+
+function radioNames(c){var n=[];c.querySelectorAll('input[type=radio]').forEach(function(r){if(n.indexOf(r.name)<0)n.push(r.name)});return n}
+function radiosOk(c){var s=st[c.dataset.id]||{};return radioNames(c).every(function(n){return s.r&&s.r[n]})}
+function complete(c){var s=st[c.dataset.id]||{};return s.v==='no'||(s.v==='ok'&&radiosOk(c))}
+function allDone(){return items.every(complete)}
+
+/* radios */
+function bindRadios(){
+  items.forEach(function(c){
+    c.querySelectorAll('input[type=radio]').forEach(function(r){
+      r.addEventListener('change',function(){
+        var s=st[c.dataset.id]||{};s.r=s.r||{};s.r[r.name]=r.value;st[c.dataset.id]=s;save();paint();
+      });
+    });
+  });
+}
+
+/* layout of the stack */
+function layout(){
+  cards.forEach(function(c,i){
+    var p=i-cur, pos=p<0?'gone':(p>2?'far':String(p));
+    c.dataset.pos=pos;
+    if(p<0)c.dataset.dir=dirs[i]||'l';
+    if(p===0){c.removeAttribute('inert');c.removeAttribute('aria-hidden')}
+    else{c.setAttribute('inert','');c.setAttribute('aria-hidden','true')}
+  });
+  var k=cards[cur].dataset;
+  document.body.dataset.mode=k.kind||'item';
+  paint();
+  var sc=cards[cur].querySelector('.scroller'); if(sc)sc.scrollTop=0;
+}
+function paint(){
+  var m=document.getElementById('meter'); if(!m.children.length){m.style.gridTemplateColumns='repeat('+items.length+',1fr)';for(var j=0;j<items.length;j++)m.appendChild(document.createElement('i'))}
+  var n=0;
+  items.forEach(function(c,j){
+    var s=st[c.dataset.id]||{}, done=complete(c); if(done)n++;
+    var i=m.children[j]; i.className=(done?(s.v==='ok'?'a':'c'):'')+(cards[cur]===c?' here':'');
+    var b=c.querySelector('.badge');
+    if(done){b.hidden=false;b.className='badge '+s.v;b.textContent=s.v==='ok'?'Approved':'Change asked'}else b.hidden=true;
+    var need=c.querySelector('.need'); if(need){need.textContent=radiosOk(c)?'Choice saved.':'Pick one to approve.';need.classList.remove('warn')}
+    c.querySelectorAll('input[type=radio]').forEach(function(r){r.checked=!!(s.r&&s.r[r.name]===r.value)});
+  });
+  var k=cards[cur];
+  document.getElementById('count').textContent=k.dataset.kind==='intro'?'Start':k.dataset.kind==='sum'?'Review':(items.indexOf(k)+1)+' of '+items.length;
+  document.getElementById('back').disabled=cur===0;
+  if(k.dataset.kind==='sum')renderSummary();
+}
+
+/* navigation */
+function nextIndex(i){
+  var idx=items.map(function(c){return cards.indexOf(c)});
+  var after=idx.filter(function(x){return x>i&&!complete(cards[x])});
+  if(after.length)return after[0];
+  var any=idx.filter(function(x){return !complete(cards[x])});
+  if(any.length)return any[0];
+  return SUM;
+}
+function forward(dir){
+  dirs[cur]=dir; hist.push(cur);
+  cur=cards[cur].dataset.kind==='intro'?1:nextIndex(cur);
+  layout();
+}
+function goBack(){
+  if(sheetId)closeSheet();
+  if(cur===0)return;
+  cur=hist.length?hist.pop():cur-1; layout();
+}
+function jump(i){hist.push(cur);cur=i;layout()}
+
+/* decisions */
+function toast(t){var e=document.getElementById('toast');e.textContent=t;e.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(function(){e.classList.remove('show')},1800)}
+function decide(v){
+  var c=cards[cur];
+  if(c.dataset.kind==='intro'){forward('l');return false}
+  if(!c.dataset.id)return false;
+  if(v==='ok'&&!radiosOk(c)){
+    c.classList.remove('shake');void c.offsetWidth;c.classList.add('shake');
+    var need=c.querySelector('.need');if(need)need.classList.add('warn');
+    toast('Pick one of the options first');return false;
+  }
+  var id=c.dataset.id, s=st[id]||{};s.v=v;st[id]=s;save();
+  forward(v==='ok'?'r':'l');
+  if(v==='no')openSheet(id);
+  return true;
+}
+document.getElementById('yes').addEventListener('click',function(){decide('ok')});
+document.getElementById('no').addEventListener('click',function(){decide('no')});
+document.getElementById('back').addEventListener('click',goBack);
+
+/* change note sheet */
+var sheet=document.getElementById('sheet'), scrim=document.getElementById('scrim'), note=document.getElementById('note');
+function openSheet(id){
+  sheetId=id; var c=items.filter(function(x){return x.dataset.id===id})[0];
+  document.getElementById('sheetS').textContent='Item '+id+' · '+c.querySelector('h2').textContent;
+  note.value=(st[id]&&st[id].t)||'';
+  sheet.hidden=false;scrim.hidden=false;
+  setTimeout(function(){note.focus({preventScroll:true})},60);
+}
+function closeSheet(){
+  if(!sheetId)return;
+  var s=st[sheetId]||{};s.t=note.value.trim();st[sheetId]=s;save();
+  sheetId=null;sheet.hidden=true;scrim.hidden=true;paint();
+}
+document.getElementById('sheetSave').addEventListener('click',closeSheet);
+document.getElementById('sheetSkip').addEventListener('click',function(){note.value=(st[sheetId]&&st[sheetId].t)||'';closeSheet()});
+scrim.addEventListener('click',closeSheet);
+
+/* summary */
+function renderSummary(){
+  var list=document.getElementById('list');list.innerHTML='';
+  items.forEach(function(c){
+    var s=st[c.dataset.id]||{}, done=complete(c), b=document.createElement('button');
+    b.className='item';
+    var label=done?(s.v==='ok'?'Approved':'Change'):'Open';
+    var cls=done?s.v:'none';
+    var sub='';
+    if(s.r)Object.keys(s.r).forEach(function(k){sub+='<span class="n2">Choice: '+esc(s.r[k])+'</span>'});
+    if(s.v==='no'&&s.t)sub+='<span class="n2">Change: '+esc(s.t)+'</span>';
+    b.innerHTML='<span class="num">'+c.dataset.id+'</span><span class="t">'+esc(c.dataset.title)+sub+'</span><span class="st '+cls+'">'+label+'</span>';
+    b.addEventListener('click',function(){jump(cards.indexOf(c))});
+    list.appendChild(b);
+  });
+  var n=items.filter(complete).length, ap=items.filter(function(c){return (st[c.dataset.id]||{}).v==='ok'&&complete(c)}).length;
+  document.getElementById('sumTitle').textContent=n<items.length?(items.length-n)+' still open':(ap===items.length?'All '+items.length+' approved':ap+' approved, '+(items.length-ap)+' with changes');
+  document.getElementById('copy').disabled=n<items.length;
+}
+function deckText(d,s){
+  var out=[d.project+' / '+d.brand+' decisions:'];
+  d.cards.forEach(function(c,i){
+    var id=String(i+1), v=s[id]||{}, line=id+'. '+(c.summary||c.title)+': '+(v.v==='ok'?'APPROVED':v.v==='no'?'CHANGE REQUESTED':'NOT ANSWERED');
+    if(v.r)Object.keys(v.r).forEach(function(k){line+='\n   Choice: '+v.r[k]});
+    if(v.v==='no'&&v.t)line+='\n   Change: '+v.t;
+    out.push(line);
+  });
+  return out.join('\n');
+}
+function summary(){return deckText(DECK,st)}
+function summaryOld(){
+  var out=[DECK.project+' / '+DECK.brand+' decisions:'];
+  items.forEach(function(c){
+    var s=st[c.dataset.id]||{}, line=c.dataset.id+'. '+c.dataset.title+': '+(s.v==='ok'?'APPROVED':'CHANGE REQUESTED');
+    if(s.r)Object.keys(s.r).forEach(function(k){line+='\n   Choice: '+s.r[k]});
+    if(s.v==='no'&&s.t)line+='\n   Change: '+s.t;
+    out.push(line);
+  });
+  return out.join('\n');
+}
+function copyAnswers(){
+  var t=summary(), msg=document.getElementById('msg');
+  var done=function(){msg.textContent='Copied. Paste it into the Claude pane.'};
+  var fail=function(){var ta=document.createElement('textarea');ta.value=t;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');done()}catch(e){msg.textContent='Select and copy manually.'}document.body.removeChild(ta)};
+  try{navigator.clipboard.writeText(t).then(done,fail)}catch(e){fail()}
+}
+
+/* swipe */
+var drag=null;
+function stamps(c,dx){
+  var ok=c.querySelector('.stamp.ok'),no=c.querySelector('.stamp.no'); if(!ok)return;
+  ok.style.opacity=Math.max(0,Math.min(1,dx/90));no.style.opacity=Math.max(0,Math.min(1,-dx/90));
+}
+deck.addEventListener('pointerdown',function(e){
+  var c=cards[cur]; if(!c||sheetId||!c.contains(e.target)||(e.pointerType==='mouse'&&e.button!==0))return;
+  if(c.dataset.kind==='sum')return;
+  if(e.target.closest('input,textarea,label,button,a'))return;
+  drag={x:e.clientX,y:e.clientY,id:e.pointerId,on:false,dx:0};
+});
+deck.addEventListener('pointermove',function(e){
+  if(!drag||e.pointerId!==drag.id)return;
+  var dx=e.clientX-drag.x, dy=e.clientY-drag.y, c=cards[cur];
+  if(!drag.on){
+    if(Math.abs(dx)>10&&Math.abs(dx)>Math.abs(dy)*1.2){drag.on=true;c.classList.add('dragging');try{c.setPointerCapture(e.pointerId)}catch(_){}try{getSelection().removeAllRanges()}catch(_){}}
+    else return;
+  }
+  drag.dx=dx;c.style.transform='translateX('+dx+'px) rotate('+(dx/20)+'deg)';stamps(c,dx);
+});
+function endDrag(e){
+  if(!drag||e.pointerId!==drag.id)return;
+  var d=drag;drag=null; if(!d.on)return;
+  var c=cards[cur], th=Math.min(110,deck.clientWidth*.26);
+  c.classList.remove('dragging');c.style.transform='';stamps(c,0);
+  if(e.type==='pointercancel')return;
+  if(d.dx>th)decide('ok');else if(d.dx<-th)decide('no');
+}
+deck.addEventListener('pointerup',endDrag);
+deck.addEventListener('pointercancel',endDrag);
+
+/* keyboard */
+document.addEventListener('keydown',function(e){
+  if(e.metaKey||e.ctrlKey||e.altKey||document.body.dataset.view!=='deck')return;
+  if(sheetId){if(e.key==='Escape')closeSheet();return}
+  var t=e.target&&e.target.tagName; if(t==='INPUT'||t==='TEXTAREA')return;
+  if(e.key==='ArrowRight'){e.preventDefault();decide('ok')}
+  else if(e.key==='ArrowLeft'){e.preventDefault();decide('no')}
+  else if(e.key==='ArrowUp'||e.key==='Backspace'){e.preventDefault();goBack()}
+});
+
+/* ===== saving to the artifact (db) and handing answers to Claude ===== */
+var DB=null, pend={}, timer=null;
+function pushDb(d,s){
+  if(!DB||!d)return;
+  var p=progress(d,s);
+  var state=JSON.parse(JSON.stringify(s)); delete state._u;
+  pend[d.id]={project:d.project||'',deckId:d.id,brand:d.brand||'',text:deckText(d,s),state:state,answered:p.n,approved:p.ap,total:p.total,complete:p.n===p.total,updatedAt:s._u||Date.now()};
+  clearTimeout(timer);timer=setTimeout(flushDb,500);
+}
+function flushDb(){
+  if(!DB)return; var ids=Object.keys(pend);
+  ids.forEach(function(id){var x=pend[id];delete pend[id];DB.doc('answers/'+id).set(x).then(function(){setSync('Saved to this artifact. Claude can read it.')},function(){setSync('Saved on this device only.')})});
+}
+function setSync(m){var e=document.getElementById('sync');if(e)e.textContent=m}
+function syncFromDb(){
+  if(!DB)return;
+  DB.collection('answers').get().then(function(q){
+    var seen={};
+    q.docs.forEach(function(sn){
+      var x=sn.data(); if(!x||!x.deckId)return; seen[x.deckId]=1;
+      var d=DECKS.filter(function(k){return k.id===x.deckId})[0]; if(!d)return;
+      var local=loadState(d.id);
+      if((x.updatedAt||0)>(local._u||0)){
+        var s=JSON.parse(JSON.stringify(x.state||{})); s._u=x.updatedAt;
+        try{localStorage.setItem('swipe-'+d.id,JSON.stringify(s))}catch(e){}
+        if(DECK&&DECK.id===d.id&&document.body.dataset.view==='deck')return;
+      }else if((local._u||0)>(x.updatedAt||0)){pushDb(d,local)}
+    });
+    DECKS.forEach(function(d){if(!seen[d.id]){var l=loadState(d.id);if(progress(d,l).n>0){l._u=l._u||Date.now();pushDb(d,l)}}});
+    if(document.body.dataset.view==='home')showHome();
+  },function(){});
+}
+(function(){
+  if(!window.claude||!claude.use)return;
+  claude.use('db').then(function(d){DB=d;if(DB)syncFromDb()},function(){});
+})();
+
+/* home screen and opening a deck */
+function progress(d,s2){
+  var s=s2||loadState(d.id), n=0, ap=0;
+  d.cards.forEach(function(c,i){
+    var id=String(i+1), v=s[id]||{}, ok=v.v==='no'||(v.v==='ok'&&(!c.choices||!c.choices.length||(v.r&&v.r['q'+id])));
+    if(ok){n++;if(v.v==='ok')ap++}
+  });
+  return {n:n,total:d.cards.length,ap:ap};
+}
+function showHome(){
+  if(sheetId)closeSheet();
+  document.body.dataset.view='home';
+  document.getElementById('brand').textContent='Decision decks';
+  var groups={}, order=[];
+  DECKS.forEach(function(d){var k=d.project||'Other';if(!groups[k]){groups[k]=[];order.push(k)}groups[k].push(d)});
+  var h='<h1>Decisions</h1>';
+  order.forEach(function(k){
+    h+='<div class="proj"><div class="sec">'+esc(k)+'</div>';
+    groups[k].forEach(function(d){
+      var p=progress(d), done=p.n===p.total, st2=done?'Done':(p.n?p.n+' of '+p.total:'New');
+      h+='<button class="drow" data-id="'+esc(d.id)+'"><span class="t">'+fmt(d.brand)+'<span class="s">'+p.total+' decision'+(p.total===1?'':'s')+(done?' · '+p.ap+' approved':'')+'</span></span><span class="p '+(done?'done':'open')+'">'+st2+'</span><span class="bar2"><i class="'+(done?'g':'')+'" style="width:'+Math.round(p.n/p.total*100)+'%"></i></span></button>';
+    });
+    h+='</div>';
+  });
+  var home=document.getElementById('home'); home.innerHTML=h;
+  home.querySelectorAll('.drow').forEach(function(b){b.addEventListener('click',function(){openDeck(b.dataset.id)})});
+  home.scrollTop=0;
+  if(location.hash)try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}
+}
+function openDeck(id,fromHash){
+  var d=DECKS.filter(function(x){return x.id===id})[0]; if(!d){showHome();return}
+  DECK=d; build();
+  cards=[].slice.call(deck.querySelectorAll('.card')); items=cards.filter(function(c){return c.dataset.id});
+  KEY='swipe-'+d.id; st=loadState(d.id); dirs={}; hist=[]; cur=0; SUM=cards.length-1;
+  bindRadios();
+  var sb=deck.querySelector('[data-start]'); if(sb)sb.addEventListener('click',function(){forward('l')});
+  document.getElementById('copy').addEventListener('click',copyAnswers);
+  document.getElementById('toHome').addEventListener('click',showHome);
+  var n=items.filter(complete).length;
+  if(n>0){var first=items.filter(function(c){return !complete(c)})[0];cur=first?cards.indexOf(first):SUM}
+  cards.forEach(function(c,i){if(i<cur)dirs[i]=(st[c.dataset.id]||{}).v==='ok'?'r':'l'});
+  document.getElementById('brand').textContent=d.brand||'Decisions';
+  var m=document.getElementById('meter'); m.innerHTML='';
+  document.body.dataset.view='deck';
+  layout();
+  if(!fromHash){try{history.replaceState(null,'','#'+d.id)}catch(e){}}
+}
+document.getElementById('homeBtn').addEventListener('click',showHome);
+function route(){
+  var id=location.hash.replace('#','');
+  if(id&&DECKS.some(function(d){return d.id===id})){if(!DECK||DECK.id!==id||document.body.dataset.view!=='deck')openDeck(id,true)}
+  else if(document.body.dataset.view!=='home')showHome();
+}
+window.addEventListener('hashchange',route);
+if(location.hash)route();else showHome();
+
+</script>
